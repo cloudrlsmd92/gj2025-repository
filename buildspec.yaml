@@ -1,0 +1,51 @@
+version: 0.2
+run-as: root
+
+env:
+  variables:
+    GITHUB_SECRETS: "GITHUB_SECRETS"
+phases:
+  install:
+    commands:
+      - echo Install Package...
+      - yum install -y git jq
+  pre_build:
+    commands:
+      - echo Logging in to Amazon ECR...
+      - GITHUB_USER=$(echo "$GITHUB_SECRETS" | jq -r ".GITHUB_USER")
+      - GITHUB_ACCESS_TOKEN=$(echo "$GITHUB_SECRETS" | jq -r ".GITHUB_ACCESS_TOKEN")
+      - REGION_CODE="ap-northeast-2"
+      - ACCOUNT_ID=$(aws sts get-caller-identity --query "Account" --output text)
+      - aws ecr get-login-password --region $REGION_CODE | docker login --username AWS --password-stdin $ACCOUNT_ID.dkr.ecr.$REGION_CODE.amazonaws.com
+      - APP_NAME=$(ls | grep -E '^(red|green)$' | head -n1)
+      - ECR_URI=$ACCOUNT_ID.dkr.ecr.$REGION_CODE.amazonaws.com/$APP_NAME
+      - |
+        LATEST_TAG=$(aws ecr describe-images --repository-name $APP_NAME --query "sort_by(imageDetails,& imagePushedAt)[-1].imageTags[0]" --output text)
+        if [ "$LATEST_TAG" == "v1.0.0" ]; then
+          IMAGE_TAG="v1.0.1"
+        else
+          IMAGE_TAG="v1.0.0"
+        fi
+
+  build:
+    commands:
+      - echo Building the Docker image...
+      - sed -i "s|ACCOUNT_ID|$ACCOUNT_ID|g" ./Dockerfile
+      - sed -i "s|REGION_CODE|$REGION_CODE|g" ./Dockerfile
+      - sed -i "s|APP_NAME|$APP_NAME|g" ./Dockerfile
+      - docker build -t $ECR_URI:$IMAGE_TAG .
+      - echo Pushing the Docker images...
+      - docker push $ECR_URI:$IMAGE_TAG
+  post_build:
+    commands:
+      - echo Configureation Git Repository...
+      - git config --global user.email "skills@localhost"
+      - git config --global user.name "skills"
+      - git clone https://$GITHUB_USER:$GITHUB_ACCESS_TOKEN@github.com/$GITHUB_USER/gj2025-repository.git
+      - cd ./gj2025-repository
+      - git checkout gitops-$APP_NAME
+      - 'sed -i "s|^\(\s*image:\s*\).*|\1${ECR_URI}:${IMAGE_TAG}|" rollout.yaml'
+      - git add rollout.yaml
+      - git commit -m 'Update Manifest'
+      - git remote set-url origin https://$GITHUB_USER:$GITHUB_ACCESS_TOKEN@github.com/$GITHUB_USER/gj2025-repository.git
+      - git push origin gitops-$APP_NAME
