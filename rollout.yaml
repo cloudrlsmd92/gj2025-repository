@@ -1,0 +1,58 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: green-rollout
+  namespace: skills
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: green
+  template:
+    metadata:
+      labels:
+        app: green
+    spec:
+      serviceAccountName: secrets-cert-controller
+      containers:
+      - name: green-cnt
+        image: 682033477936.dkr.ecr.ap-northeast-2.amazonaws.com/green:v1.0.0
+        ports:
+        - containerPort: 8080
+        volumeMounts:
+        - name: secrets-store-inline
+          mountPath: "/mnt/secrets-store"
+          readOnly: true
+        - name: green
+          mountPath: /log
+        env:
+        - name: DB_USER
+          valueFrom:
+            secretKeyRef:
+              name: db-secret
+              key: DB_USER
+        - name: DB_PASSWD
+          valueFrom:
+            secretKeyRef:
+              name: db-secret
+              key: DB_PASSWD
+        - name: DB_URL
+          valueFrom:
+            secretKeyRef:
+              name: db-secret
+              key: DB_URL
+      volumes:
+      - name: secrets-store-inline
+        csi:
+          driver: secrets-store.csi.k8s.io
+          readOnly: true
+          volumeAttributes:
+            secretProviderClass: "db-secrets"
+      - name: green
+        hostPath:
+          path: /log
+  strategy:
+    blueGreen:
+      activeService: green-svc-blue
+      previewService: green-svc-green
+      autoPromotionEnabled: true
